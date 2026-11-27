@@ -1,0 +1,63 @@
+# sdwan.sh — HaloIX 路由模式（原版 + 重启自动恢复补丁）
+
+这就是原版 AstroQore `sdwan.sh`（beta-flag-2024-10）的源码，**设计、菜单、交互、
+配置格式全部与原版一模一样**，只在「重启自动恢复」上打了补丁。
+原版其他行为（自己装依赖、读 `/root/.kkix_config`、该问的问、该默认的默认）一概没动。
+
+## 一键指令（在香港机 root 执行）
+
+仓库已公开：一键命令直接从公开仓库下载，不需要 token。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/yhfc1775-maker/ix-onekey/main/sdwan.sh -o /tmp/ix-sdwan.sh && bash /tmp/ix-sdwan.sh --sbmode
+```
+
+和官方命令唯一的区别就是下载地址换成了这个仓库。不加 `--sbmode` 直接运行，
+就是原版的交互菜单。
+
+## 之前装错了？先卸载再重装
+
+已经装过原版（或装错了）的机器，先跑卸载脚本清干净再重装。卸载逻辑就是原版
+菜单里「清除香港端 SNAT 路由」+「清除内地端策略路由」两步的合体：恢复内地机
+原始默认路由、删两端的规则/恢复服务/看门狗，最后连记忆一起清掉。内地机恢复
+后还会自检并尝试修复：校验网关可达、清空 conntrack、验 DNS 解析（坏了自动
+修），最后实测 TCP 出口——自检异常会在结尾明确报警，不会假报成功：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/yhfc1775-maker/ix-onekey/main/sdwan-uninstall.sh -o /tmp/ix-sdwan-uninstall.sh && bash /tmp/ix-sdwan-uninstall.sh
+```
+
+卸完再跑上面的安装命令，就是全新安装。
+
+## 填错 IP 了？清除记忆
+
+原版会把香港 IP、内地 IP、SSH 用户/端口存进 `/root/.kkix_config`，下次运行
+直接读它、不再问——填错一次就一直错。跑一次这个小脚本把记忆清掉（只清记忆
+文件，不动已经配好的路由和服务），再重新运行安装命令就会重新问：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/yhfc1775-maker/ix-onekey/main/sdwan-forget.sh -o /tmp/ix-sdwan-forget.sh && bash /tmp/ix-sdwan-forget.sh
+```
+
+## 补丁内容（与原版 diff 仅 72 行，只动恢复机制）
+
+1. **内地恢复脚本等得久了**：开机先等内网口就绪（最长 60 秒），再等香港可达
+   最长 120 秒才决定默认路由——原版只 ping 一次，双机同时重启时香港稍慢就误判。
+2. **看门狗会切回了**：香港恢复可达后，每 5 分钟的网络检查会自动把默认路由
+   切回香港——原版只会切走、不会切回，切走一次就永久失效。
+3. **恢复用的外网网关读真实快照**：恢复脚本和看门狗里原来烘焙的网关可能被
+   推测错（例如把 165.101.144.1 写成 165.101.145.1，打断公网回程）；现在优先
+   读安装时保存的原始路由快照 `~/.true_original_default_route` 里的真实网关。
+4. **香港恢复脚本等网卡就绪**：内外网口都拿到 IPv4 地址（最长 60 秒）再执行。
+5. **修了原版一个真 bug**：原版生成的香港恢复脚本里有一段空 `if`（then 后面
+   没有语句），导致那个脚本语法错误、开机从来没真正运行过——已删除该空块。
+
+## 验收（装完故意双机重启一次）
+
+等 3~5 分钟，在内地机验证：
+
+```bash
+curl -s https://ipinfo.io/ip
+```
+
+应为香港机公网 IP；再从公网 SSH 连一次内地机，能连即全部通过。
